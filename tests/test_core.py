@@ -90,6 +90,11 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(res["status"], "error")
         self.assertIsNotNone(res["error"])
 
+    def test_live_github_redirect_fallback(self):
+        res = updater.check_for_updates(timeout=6)
+        self.assertIn(res["status"], ("up_to_date", "update_available"), res)
+        self.assertIsNone(res["error"])
+
 
 class TestAvidemuxQuoting(unittest.TestCase):
     def test_tinypy_path_escaping(self):

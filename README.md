@@ -2,9 +2,9 @@
   <img src="assets/logo.svg" alt="Toplu Video Kesici Logo" width="120" height="120" />
 </p>
 
-# Toplu Video Kesici / Batch Video Cutter (`v1.1.0`)
+# Toplu Video Kesici / Batch Video Cutter (`v1.1.1`)
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-10b981.svg)](https://github.com/edizdar/TopluVideoKesici/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.1.1-10b981.svg)](https://github.com/edizdar/TopluVideoKesici/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Geliştirici / Developer:** [Erol Dizdar](https://www.eroldizdar.tr)

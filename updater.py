@@ -8,7 +8,7 @@ import urllib.request
 import urllib.error
 from typing import Callable, Dict, Optional, Tuple
 
-from version import APP_VERSION, GITHUB_RELEASES_API, GITHUB_RELEASES_URL
+from version import APP_VERSION, GITHUB_REPO, GITHUB_RELEASES_API, GITHUB_RELEASES_URL
 
 
 def parse_semver(version_str: str) -> Tuple[int, int, int]:
@@ -27,6 +27,44 @@ def parse_semver(version_str: str) -> Tuple[int, int, int]:
 def is_newer_version(latest: str, current: str = APP_VERSION) -> bool:
     """Return True if latest semver is strictly greater than current semver."""
     return parse_semver(latest) > parse_semver(current)
+
+
+def _check_via_web_redirect(releases_url: str, timeout: int) -> Optional[Dict[str, Optional[str]]]:
+    """Fallback using GitHub web /releases/latest redirect (no API rate limit)."""
+    for method in ("HEAD", "GET"):
+        req = urllib.request.Request(
+            releases_url,
+            method=method,
+            headers={"User-Agent": f"TopluVideoKesici/{APP_VERSION}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                final_url = resp.geturl()
+            match = re.search(r"/releases/tag/[vV]?([^/?#]+)", final_url)
+            if not match:
+                continue
+            tag = match.group(1).strip()
+            asset_url = f"https://github.com/{GITHUB_REPO}/releases/download/v{tag}/TopluVideoKesici.exe"
+            if is_newer_version(tag, APP_VERSION):
+                return {
+                    "status": "update_available",
+                    "latest_version": tag,
+                    "release_notes": "",
+                    "download_url": final_url,
+                    "asset_exe_url": asset_url,
+                    "error": None,
+                }
+            return {
+                "status": "up_to_date",
+                "latest_version": tag or APP_VERSION,
+                "release_notes": "",
+                "download_url": final_url,
+                "asset_exe_url": asset_url,
+                "error": None,
+            }
+        except Exception:
+            continue
+    return None
 
 
 def check_for_updates(api_url: str = GITHUB_RELEASES_API, timeout: int = 5) -> Dict[str, Optional[str]]:
@@ -75,6 +113,10 @@ def check_for_updates(api_url: str = GITHUB_RELEASES_API, timeout: int = 5) -> D
             "error": None,
         }
     except urllib.error.HTTPError as e:
+        if api_url == GITHUB_RELEASES_API and e.code in (403, 429):
+            fallback = _check_via_web_redirect(GITHUB_RELEASES_URL, timeout)
+            if fallback is not None:
+                return fallback
         return {
             "status": "error",
             "latest_version": None,
