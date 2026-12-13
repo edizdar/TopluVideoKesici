@@ -1473,7 +1473,7 @@ class VideoCutterApp(tk.Tk):
             def _download():
                 save_path = filedialog.asksaveasfilename(
                     defaultextension=".exe",
-                    initialfile=f"TopluVideoKesici-v{latest}.exe",
+                    initialfile=f"VideoKesici-v{latest}.exe",
                     filetypes=[("Windows Executable", "*.exe")],
                 )
                 if not save_path:

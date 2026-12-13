@@ -60,7 +60,7 @@ def build():
         "--clean",
         "--onefile",
         "--windowed",
-        "--name", "TopluVideoKesici",
+        "--name", "VideoKesici",
         "--icon", ico_path,
         "--hidden-import", "PIL.ImageTk",
         "--add-data", f"{assets_dir};assets",
@@ -72,7 +72,7 @@ def build():
     print("Running PyInstaller (bundling Avidemux + FFmpeg)...")
     subprocess.run(cmd, cwd=root, check=True)
 
-    out_exe = os.path.join(dist_dir, "TopluVideoKesici.exe")
+    out_exe = os.path.join(dist_dir, "VideoKesici.exe")
     if not os.path.isfile(out_exe):
         raise RuntimeError(f"Expected output EXE not found: {out_exe}")
 

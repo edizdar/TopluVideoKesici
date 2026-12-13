@@ -2,9 +2,9 @@
 Application metadata, version, and developer attribution constants.
 """
 
-APP_NAME = "Toplu Video Kesici"
-APP_NAME_EN = "Batch Video Cutter"
-APP_VERSION = "1.1.1"
+APP_NAME = "Video Kesici"
+APP_NAME_EN = "Video Cutter"
+APP_VERSION = "1.1.2"
 DEVELOPER_NAME = "Erol Dizdar"
 DEVELOPER_URL = "https://www.eroldizdar.tr"
 GITHUB_REPO = "edizdar/TopluVideoKesici"

@@ -5,9 +5,9 @@ Uses standard language codes 'TR' and 'EN' only.
 
 TRANSLATIONS = {
     "TR": {
-        "window_title": "Toplu Video Kesici v{version} - Kayıpsız Video Kesim",
-        "header_title": "TOPLU VİDEO KESİCİ",
-        "header_subtitle": "Kayıpsız Akış Kopyalama (Lossless Stream Copy) • Sıfır Kalite Kaybı • Toplu Otomasyon",
+        "window_title": "Video Kesici v{version} - Tekli ve Toplu Kayıpsız Video Kesme",
+        "header_title": "VİDEO KESİCİ",
+        "header_subtitle": "Tekli ve Toplu Kayıpsız Video Kesme • Sıfır Kalite Kaybı • Ön İzlemeli",
         "btn_updates": "Güncelleme",
         "btn_about": "Hakkında",
         "engine_label": "Kesim Motoru:",
@@ -128,7 +128,7 @@ TRANSLATIONS = {
         "filter_all_files": "Tüm Dosyalar",
         "footer_license": "MIT Lisansı",
         "footer_dev_label": "Geliştirici:",
-        "about_title": "Hakkında - Toplu Video Kesici",
+        "about_title": "Hakkında - Video Kesici",
         "about_desc": "Videoları yeniden kodlamadan, kalite kaybı olmadan (Lossless Stream Copy) toplu olarak kesen taşınabilir masaüstü aracı.",
         "about_version": "Sürüm: v{version}",
         "about_developer": "Geliştirici: {dev}",
@@ -149,9 +149,9 @@ TRANSLATIONS = {
         "update_download_err": "İndirme başarısız:\n{err}",
     },
     "EN": {
-        "window_title": "Batch Video Cutter v{version} - Lossless Video Trimmer",
-        "header_title": "BATCH VIDEO CUTTER",
-        "header_subtitle": "Lossless Stream Copy • Zero Quality Loss • Automated Batch Processing",
+        "window_title": "Video Cutter v{version} - Single & Batch Lossless Video Cutting",
+        "header_title": "VIDEO CUTTER",
+        "header_subtitle": "Single & Batch Lossless Video Cutting • Zero Quality Loss • Live Preview",
         "btn_updates": "Updates",
         "btn_about": "About",
         "engine_label": "Cutting Engine:",
@@ -272,7 +272,7 @@ TRANSLATIONS = {
         "filter_all_files": "All Files",
         "footer_license": "MIT License",
         "footer_dev_label": "Developer:",
-        "about_title": "About - Batch Video Cutter",
+        "about_title": "About - Video Cutter",
         "about_desc": "Portable desktop utility that losslessly trims batches of videos using direct stream copy with zero re-encoding.",
         "about_version": "Version: v{version}",
         "about_developer": "Developer: {dev}",

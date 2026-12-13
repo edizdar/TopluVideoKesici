@@ -8,9 +8,9 @@ import subprocess
 def create_desktop_shortcut():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     desktop = os.path.join(os.environ.get("USERPROFILE", "C:\\"), "Desktop")
-    shortcut_path = os.path.join(desktop, "Toplu Video Kesici.lnk")
+    shortcut_path = os.path.join(desktop, "Video Kesici.lnk")
 
-    exe_path = os.path.join(script_dir, "dist", "TopluVideoKesici.exe")
+    exe_path = os.path.join(script_dir, "dist", "VideoKesici.exe")
     icon_path = os.path.join(script_dir, "assets", "icon.ico")
 
     if os.path.isfile(exe_path):
@@ -30,7 +30,7 @@ $Shortcut = $WshShell.CreateShortcut("{shortcut_path}")
 $Shortcut.TargetPath = "{target_path}"
 $Shortcut.Arguments = '{arguments}'
 $Shortcut.WorkingDirectory = "{working_dir}"
-$Shortcut.Description = "Toplu Video Kesici - Kayipsiz Video Kesim"
+$Shortcut.Description = "Video Kesici - Tekli ve Toplu Kayipsiz Video Kesme"
 {icon_stmt}
 $Shortcut.Save()
 """

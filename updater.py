@@ -44,7 +44,7 @@ def _check_via_web_redirect(releases_url: str, timeout: int) -> Optional[Dict[st
             if not match:
                 continue
             tag = match.group(1).strip()
-            asset_url = f"https://github.com/{GITHUB_REPO}/releases/download/v{tag}/TopluVideoKesici.exe"
+            asset_url = f"https://github.com/{GITHUB_REPO}/releases/download/v{tag}/VideoKesici.exe"
             if is_newer_version(tag, APP_VERSION):
                 return {
                     "status": "update_available",
