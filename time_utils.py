@@ -2,6 +2,7 @@
 Toplu Video Kesici - Zaman Çevirici ve Ayrıştırıcı (time_utils.py)
 """
 import re
+from typing import List, Tuple
 
 def parse_time_to_seconds(val_str: str) -> float:
     """
@@ -61,3 +62,50 @@ def format_seconds_to_hhmmss(seconds: float) -> str:
 def format_microseconds_to_hhmmss(us: int) -> str:
     """Mikrosaniyeyi '00:00:04.000' formatına dönüştürür."""
     return format_seconds_to_hhmmss(us / 1_000_000.0)
+
+
+def compute_kept_segments(
+    start_sec: float,
+    end_sec: float,
+    exclude_ranges: List[Tuple[float, float]],
+    min_seg_sec: float = 0.05,
+) -> List[Tuple[float, float]]:
+    """
+    Compute kept (start, end) segments inside [start_sec, end_sec]
+    by subtracting overlapping/merged exclude_ranges.
+    """
+    start = max(0.0, float(start_sec))
+    end = max(0.0, float(end_sec))
+    if end - start < min_seg_sec:
+        return []
+
+    clamped: List[Tuple[float, float]] = []
+    for ex_s, ex_e in exclude_ranges:
+        s = max(start, float(ex_s))
+        e = min(end, float(ex_e))
+        if e > s:
+            clamped.append((s, e))
+
+    if not clamped:
+        return [(start, end)]
+
+    clamped.sort(key=lambda r: (r[0], r[1]))
+    merged: List[Tuple[float, float]] = [clamped[0]]
+    for s, e in clamped[1:]:
+        prev_s, prev_e = merged[-1]
+        if s <= prev_e:
+            merged[-1] = (prev_s, max(prev_e, e))
+        else:
+            merged.append((s, e))
+
+    kept: List[Tuple[float, float]] = []
+    cursor = start
+    for ex_s, ex_e in merged:
+        if ex_s - cursor >= min_seg_sec:
+            kept.append((cursor, ex_s))
+        cursor = max(cursor, ex_e)
+
+    if end - cursor >= min_seg_sec:
+        kept.append((cursor, end))
+
+    return kept

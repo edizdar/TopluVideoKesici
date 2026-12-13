@@ -6,7 +6,8 @@ import sys
 import shutil
 import subprocess
 import time
-from typing import Optional, Tuple
+import tempfile
+from typing import List, Optional, Tuple
 
 from app_paths import get_resource_path, get_app_dir
 from avidemux_engine import AvidemuxCutter
@@ -159,6 +160,86 @@ class FFmpegCutter:
         except Exception as e:
             return False, f"Hata / Error: {str(e)}", time.time() - t_start
 
+    def cut_video_segments(
+        self,
+        input_file: str,
+        output_file: str,
+        kept_segments: List[Tuple[float, float]],
+        timeout: int = 180,
+    ) -> Tuple[bool, str, float]:
+        """Cut multiple kept (start_sec, end_sec) segments and merge losslessly via FFmpeg concat."""
+        if not self.is_available():
+            return False, "FFmpeg bulunamadı / FFmpeg not found.", 0.0
+        if not os.path.isfile(input_file):
+            return False, f"Kaynak dosya mevcut değil / Source file missing: {input_file}", 0.0
+        if not kept_segments:
+            return False, "Kaydedilecek bölüm kalmadı / No kept segments.", 0.0
+        if len(kept_segments) == 1:
+            return self.cut_video(
+                input_file=input_file,
+                output_file=output_file,
+                start_seconds=kept_segments[0][0],
+                end_seconds=kept_segments[0][1],
+                timeout=timeout,
+            )
+
+        t_start = time.time()
+        output_dir = os.path.dirname(os.path.abspath(output_file))
+        os.makedirs(output_dir, exist_ok=True)
+        ext = os.path.splitext(output_file)[1] or os.path.splitext(input_file)[1] or ".mp4"
+
+        with tempfile.TemporaryDirectory(prefix="ffmpeg_parts_") as tmp_dir:
+            part_files: List[str] = []
+            for idx, (seg_s, seg_e) in enumerate(kept_segments):
+                part_path = os.path.join(tmp_dir, f"part_{idx:03d}{ext}")
+                ok, msg, _ = self.cut_video(
+                    input_file=input_file,
+                    output_file=part_path,
+                    start_seconds=seg_s,
+                    end_seconds=seg_e,
+                    timeout=timeout,
+                )
+                if not ok:
+                    return False, msg, time.time() - t_start
+                part_files.append(part_path)
+
+            concat_list = os.path.join(tmp_dir, "concat_list.txt")
+            with open(concat_list, "w", encoding="utf-8") as f:
+                for p in part_files:
+                    escaped = p.replace("\\", "/").replace("'", "'\\''")
+                    f.write(f"file '{escaped}'\n")
+
+            cmd = [
+                self.ffmpeg_path,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                concat_list,
+                "-c",
+                "copy",
+            ]
+            if ext.lower() in (".mp4", ".m4v", ".mov"):
+                cmd.extend(["-movflags", "+faststart"])
+            cmd.append(output_file)
+
+            try:
+                proc = self._run_ffmpeg(cmd, timeout)
+                elapsed = time.time() - t_start
+                if proc.returncode == 0 and os.path.isfile(output_file) and os.path.getsize(output_file) > 0:
+                    return True, f"OK ({elapsed:.2f} sn)", elapsed
+                err_msg = (proc.stderr or proc.stdout or "").strip()[-400:]
+                return False, f"FFmpeg concat hata / error: {err_msg or 'Unknown error'}", elapsed
+            except subprocess.TimeoutExpired:
+                return False, f"Zaman aşımı / Timeout ({timeout} sn).", time.time() - t_start
+            except Exception as e:
+                return False, f"Hata / Error: {str(e)}", time.time() - t_start
+
 
 class UnifiedVideoCutter:
     """Facade selecting FFmpeg (portable default) or Avidemux based on engine_mode."""
@@ -230,5 +311,22 @@ class UnifiedVideoCutter:
             output_file=output_file,
             start_seconds=start_seconds,
             end_seconds=end_seconds,
+            timeout=timeout,
+        )
+
+    def cut_video_segments(
+        self,
+        input_file: str,
+        output_file: str,
+        kept_segments: List[Tuple[float, float]],
+        timeout: int = 180,
+    ) -> Tuple[bool, str, float]:
+        cutter = self._resolve_cutter()
+        if cutter is None:
+            return False, "Aktif kesim motoru bulunamadı / No active cutting engine found.", 0.0
+        return cutter.cut_video_segments(
+            input_file=input_file,
+            output_file=output_file,
+            kept_segments=kept_segments,
             timeout=timeout,
         )

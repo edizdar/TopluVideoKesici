@@ -20,6 +20,7 @@ DEFAULT_SETTINGS = {
     "suffix": "_kesilmis",
     "recursive": False,
     "output_dir": "",
+    "output_format": "original",
 }
 
 

@@ -37,6 +37,16 @@ class TestTimeUtils(unittest.TestCase):
         self.assertEqual(time_utils.format_seconds_to_hhmmss(4.0), "00:00:04.000")
         self.assertEqual(time_utils.format_seconds_to_hhmmss(3661.25), "01:01:01.250")
 
+    def test_compute_kept_segments(self):
+        # 10-min video: A=2m (120s), B=9m (540s), excludes 4-6m and 7-7.5m
+        kept = time_utils.compute_kept_segments(120.0, 540.0, [(240.0, 360.0), (420.0, 450.0)])
+        self.assertEqual(kept, [(120.0, 240.0), (360.0, 420.0), (450.0, 540.0)])
+        # Overlapping excludes
+        kept_overlap = time_utils.compute_kept_segments(10.0, 100.0, [(20.0, 40.0), (30.0, 50.0)])
+        self.assertEqual(kept_overlap, [(10.0, 20.0), (50.0, 100.0)])
+        # Full exclusion
+        self.assertEqual(time_utils.compute_kept_segments(10.0, 50.0, [(5.0, 60.0)]), [])
+
 
 class TestI18n(unittest.TestCase):
     def test_tr_and_en_keys_match(self):
@@ -147,6 +157,8 @@ class TestFFmpegAndBatchIntegration(unittest.TestCase):
             self.assertNotEqual(os.path.normcase(p1), os.path.normcase(sample_mp4))
             p2 = resolve_safe_output_path(sample_mp4, tmp, "", used)
             self.assertNotEqual(os.path.normcase(p1), os.path.normcase(p2))
+            p_mkv = resolve_safe_output_path(sample_mp4, tmp, "_kesilmis", used, output_ext=".mkv")
+            self.assertTrue(p_mkv.endswith(".mkv"))
 
             # 6. BatchProcessor run
             batch_out = os.path.join(tmp, "batch_out")
@@ -182,6 +194,48 @@ class TestFFmpegAndBatchIntegration(unittest.TestCase):
                 ok_adm, msg_adm, _ = adm.cut_video(sample_mp4, adm_out, start_seconds=0.0, end_seconds=2.0)
                 self.assertTrue(ok_adm, msg_adm)
                 self.assertGreater(os.path.getsize(adm_out), 0)
+
+            # 9. Multi-segment cut-out on 10s synthetic video (keep 1-3s, 5-6s, 7-9s)
+            sample_10s = os.path.join(tmp, "sample10.mp4")
+            subprocess.run([
+                ffmpeg_exe, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc=duration=10:size=320x240:rate=15",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+                "-c:v", "libx264", "-preset", "ultrafast", "-g", "15", "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                sample_10s,
+            ], check=True, timeout=30)
+            kept_segs = time_utils.compute_kept_segments(1.0, 9.0, [(3.0, 5.0), (6.0, 7.0)])
+            self.assertEqual(kept_segs, [(1.0, 3.0), (5.0, 6.0), (7.0, 9.0)])
+
+            ff_multi_out = os.path.join(tmp, "ff_multi.mp4")
+            ff_cutter = FFmpegCutter(ffmpeg_exe)
+            ok_ff_m, msg_ff_m, _ = ff_cutter.cut_video_segments(sample_10s, ff_multi_out, kept_segs)
+            self.assertTrue(ok_ff_m, msg_ff_m)
+            self.assertGreater(os.path.getsize(ff_multi_out), 0)
+            ff_meta = video_preview.probe_video(ff_multi_out, ffmpeg_exe)
+            self.assertGreater(ff_meta["duration"], 3.0)
+            self.assertLess(ff_meta["duration"], 7.5)
+
+            if adm.is_available():
+                adm_multi_out = os.path.join(tmp, "adm_multi.mp4")
+                ok_adm_m, msg_adm_m, _ = adm.cut_video_segments(sample_10s, adm_multi_out, kept_segs)
+                self.assertTrue(ok_adm_m, msg_adm_m)
+                self.assertGreater(os.path.getsize(adm_multi_out), 0)
+                adm_meta = video_preview.probe_video(adm_multi_out, ffmpeg_exe)
+                self.assertGreaterEqual(adm_meta["duration"], 3.0)
+                self.assertLess(adm_meta["duration"], 7.5)
+
+            # 10. Output format change (.mp4 -> .mkv lossless remux)
+            mkv_ff_out = os.path.join(tmp, "remux_ff.mkv")
+            ok_mkv_ff, msg_mkv_ff, _ = ff_cutter.cut_video(sample_mp4, mkv_ff_out, start_seconds=0.0, end_seconds=2.0)
+            self.assertTrue(ok_mkv_ff, msg_mkv_ff)
+            self.assertGreater(os.path.getsize(mkv_ff_out), 0)
+            if adm.is_available():
+                mkv_adm_out = os.path.join(tmp, "remux_adm.mkv")
+                ok_mkv_adm, msg_mkv_adm, _ = adm.cut_video(sample_mp4, mkv_adm_out, start_seconds=0.0, end_seconds=2.0)
+                self.assertTrue(ok_mkv_adm, msg_mkv_adm)
+                self.assertGreater(os.path.getsize(mkv_adm_out), 0)
 
 
 if __name__ == "__main__":

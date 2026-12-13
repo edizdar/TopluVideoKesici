@@ -44,13 +44,17 @@ def resolve_safe_output_path(
     target_dir: str,
     suffix: str,
     used_targets: Set[str],
+    output_ext: Optional[str] = None,
 ) -> str:
     """
     Build a safe output file path that never overwrites input_path
     and avoids collisions when multiple files map to the same output name.
     """
     fname = os.path.basename(input_path)
-    name_no_ext, ext = os.path.splitext(fname)
+    name_no_ext, src_ext = os.path.splitext(fname)
+    ext = output_ext if (output_ext and output_ext != "original") else src_ext
+    if ext and not ext.startswith("."):
+        ext = f".{ext}"
     effective_suffix = suffix if suffix else ""
 
     candidate = os.path.abspath(os.path.join(target_dir, f"{name_no_ext}{effective_suffix}{ext}"))
@@ -92,6 +96,7 @@ class BatchProcessor:
         suffix: str = "_kesilmis",
         start_seconds: float = 0.0,
         end_seconds: Optional[float] = 4.0,
+        output_format: str = "original",
         on_start: Optional[Callable[[int], None]] = None,
         on_progress: Optional[Callable[[int, int, str, float], None]] = None,
         on_file_start: Optional[Callable[[int, int, str, float], None]] = None,
@@ -129,6 +134,7 @@ class BatchProcessor:
                     target_dir=target_dir,
                     suffix=suffix,
                     used_targets=used_targets,
+                    output_ext=output_format,
                 )
 
                 pct = ((idx - 1) / total) * 100.0 if total > 0 else 0.0

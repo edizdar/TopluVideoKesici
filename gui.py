@@ -11,7 +11,7 @@ import subprocess
 import webbrowser
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from PIL import Image, ImageTk
 
@@ -21,9 +21,11 @@ from i18n import t, normalize_lang
 from video_engine import UnifiedVideoCutter
 from video_preview import probe_video, extract_frame_bytes, VideoPreviewPlayer
 from batch_processor import BatchProcessor, scan_videos
-from time_utils import parse_time_to_seconds, format_seconds_to_hhmmss
+from time_utils import parse_time_to_seconds, format_seconds_to_hhmmss, compute_kept_segments
 import settings_manager
 import updater
+
+OUTPUT_FORMATS = ("original", ".mp4", ".mkv", ".mov", ".avi", ".ts", ".webm")
 
 
 def _enable_windows_dpi_and_app_id():
@@ -56,8 +58,8 @@ class VideoCutterApp(tk.Tk):
         # Clamp initial geometry to screen size so it never overflows smaller displays
         screen_w = self.winfo_screenwidth()
         screen_h = self.winfo_screenheight()
-        init_w = min(1040, max(740, screen_w - 80))
-        init_h = min(740, max(560, screen_h - 100))
+        init_w = min(1080, max(760, screen_w - 60))
+        init_h = min(780, max(580, screen_h - 80))
         self.geometry(f"{init_w}x{init_h}")
         self.minsize(720, 540)
 
@@ -80,6 +82,8 @@ class VideoCutterApp(tk.Tk):
         self.single_pos: float = 0.0
         self.single_marker_a: float = 0.0
         self.single_marker_b: float = 0.0
+        self.single_excludes: List[Tuple[float, float]] = []
+        self.single_ex_pending_start: Optional[float] = None
         self._seek_after_id: Optional[str] = None
         self._last_frame_pil: Optional[Image.Image] = None
         self._preview_photo: Optional[ImageTk.PhotoImage] = None
@@ -95,6 +99,7 @@ class VideoCutterApp(tk.Tk):
 
         self.bind("<Configure>", self._on_window_resize)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._bind_single_shortcuts()
 
         if check_updates_on_start:
             self.after(1500, self._check_updates_background)
@@ -153,16 +158,19 @@ class VideoCutterApp(tk.Tk):
         )
 
     def _create_ui(self):
-        # 1. Header Bar
-        header_frame = tk.Frame(self, bg="#1a252f", padx=14, pady=10)
+        # 1. Compact 2-Row Dark Header (Top: Brand + TR/EN/Updates/About, Bottom: Engine strip)
+        header_frame = tk.Frame(self, bg="#1a252f", padx=12, pady=6)
         header_frame.pack(fill=tk.X, side=tk.TOP)
 
-        header_left = tk.Frame(header_frame, bg="#1a252f")
+        header_top = tk.Frame(header_frame, bg="#1a252f")
+        header_top.pack(fill=tk.X)
+
+        header_left = tk.Frame(header_top, bg="#1a252f")
         header_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         if self.logo_small_img is not None:
             logo_lbl = tk.Label(header_left, image=self.logo_small_img, bg="#1a252f")
-            logo_lbl.pack(side=tk.LEFT, padx=(0, 10))
+            logo_lbl.pack(side=tk.LEFT, padx=(0, 8))
 
         title_box = tk.Frame(header_left, bg="#1a252f")
         title_box.pack(side=tk.LEFT, fill=tk.X, expand=True)
@@ -171,22 +179,22 @@ class VideoCutterApp(tk.Tk):
         self.lbl_header_title.pack(anchor="w")
 
         self.lbl_header_subtitle = ttk.Label(title_box, text="", style="SubHeader.TLabel")
-        self.lbl_header_subtitle.pack(anchor="w", pady=(2, 0))
+        self.lbl_header_subtitle.pack(anchor="w")
 
-        # Right Header Controls: TR / EN Switcher + Updates + About
-        header_right = tk.Frame(header_frame, bg="#1a252f")
-        header_right.pack(side=tk.RIGHT, anchor="ne")
+        # Right Top Controls: TR / EN Switcher + Updates + About (always visible!)
+        header_right = tk.Frame(header_top, bg="#1a252f")
+        header_right.pack(side=tk.RIGHT, anchor="center")
 
         lang_box = tk.Frame(header_right, bg="#2c3e50", padx=2, pady=2)
-        lang_box.pack(side=tk.LEFT, padx=(0, 8))
+        lang_box.pack(side=tk.LEFT, padx=(0, 6))
 
         self.btn_lang_tr = tk.Button(
             lang_box,
             text="TR",
             font=("Segoe UI", 8, "bold"),
             relief=tk.FLAT,
-            padx=8,
-            pady=3,
+            padx=7,
+            pady=2,
             cursor="hand2",
             command=lambda: self._switch_language("TR"),
         )
@@ -197,8 +205,8 @@ class VideoCutterApp(tk.Tk):
             text="EN",
             font=("Segoe UI", 8, "bold"),
             relief=tk.FLAT,
-            padx=8,
-            pady=3,
+            padx=7,
+            pady=2,
             cursor="hand2",
             command=lambda: self._switch_language("EN"),
         )
@@ -213,12 +221,12 @@ class VideoCutterApp(tk.Tk):
             activeforeground="#ffffff",
             font=("Segoe UI", 8, "bold"),
             relief=tk.FLAT,
-            padx=10,
-            pady=4,
+            padx=8,
+            pady=3,
             cursor="hand2",
             command=self._check_updates_manual,
         )
-        self.btn_updates.pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_updates.pack(side=tk.LEFT, padx=(0, 4))
 
         self.btn_about = tk.Button(
             header_right,
@@ -229,12 +237,43 @@ class VideoCutterApp(tk.Tk):
             activeforeground="#ffffff",
             font=("Segoe UI", 8, "bold"),
             relief=tk.FLAT,
-            padx=10,
-            pady=4,
+            padx=8,
+            pady=3,
             cursor="hand2",
             command=self._show_about_dialog,
         )
         self.btn_about.pack(side=tk.LEFT)
+
+        # Slim Engine Sub-row inside Header
+        header_engine = tk.Frame(header_frame, bg="#1a252f")
+        header_engine.pack(fill=tk.X, pady=(4, 0))
+
+        self.lbl_engine_title = tk.Label(header_engine, text="", bg="#1a252f", fg="#cbd5e1", font=("Segoe UI", 8, "bold"))
+        self.lbl_engine_title.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.var_engine = tk.StringVar(value=self.settings.get("engine", "auto"))
+        self.cmb_engine = ttk.Combobox(header_engine, state="readonly", width=26, values=[])
+        self.cmb_engine.pack(side=tk.LEFT, padx=(0, 8))
+        self.cmb_engine.bind("<<ComboboxSelected>>", self._on_engine_changed)
+
+        self.adm_status_lbl = tk.Label(header_engine, text="", bg="#1a252f", fg="#34d399", font=("Segoe UI", 8, "bold"))
+        self.adm_status_lbl.pack(side=tk.LEFT, padx=(0, 8))
+
+        self.btn_browse_adm = tk.Button(
+            header_engine,
+            text="",
+            bg="#334155",
+            fg="#e2e8f0",
+            activebackground="#475569",
+            activeforeground="#ffffff",
+            font=("Segoe UI", 8),
+            relief=tk.FLAT,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self._browse_avidemux,
+        )
+        self.btn_browse_adm.pack(side=tk.RIGHT)
 
         # 2. Footer Bar (pack before main_content so it stays pinned at bottom)
         footer_frame = tk.Frame(self, bg="#e2e8f0", padx=12, pady=5)
@@ -273,41 +312,41 @@ class VideoCutterApp(tk.Tk):
         self.lbl_footer_link.bind("<Button-1>", lambda e: webbrowser.open(DEVELOPER_URL))
 
         # 3. Main Content
-        main_content = ttk.Frame(self, padding=10)
+        main_content = ttk.Frame(self, padding=(8, 6, 8, 6))
         main_content.pack(fill=tk.BOTH, expand=True)
 
-        # Engine Status & Selector Bar
-        engine_bar = ttk.Frame(main_content)
-        engine_bar.pack(fill=tk.X, pady=(0, 8))
+        # Mode Switcher Bar: Prominent Colored Tab Buttons
+        tab_bar = ttk.Frame(main_content)
+        tab_bar.pack(fill=tk.X, pady=(0, 6))
 
-        self.lbl_engine_title = ttk.Label(engine_bar, text="", font=("Segoe UI", 9, "bold"))
-        self.lbl_engine_title.pack(side=tk.LEFT, padx=(0, 6))
-
-        self.var_engine = tk.StringVar(value=self.settings.get("engine", "auto"))
-        self.cmb_engine = ttk.Combobox(
-            engine_bar,
-            state="readonly",
-            width=26,
-            values=[],
+        self.btn_tab_single = tk.Button(
+            tab_bar,
+            text="",
+            font=("Segoe UI", 10, "bold"),
+            padx=18,
+            pady=6,
+            cursor="hand2",
+            command=lambda: self._select_tab("single"),
         )
-        self.cmb_engine.pack(side=tk.LEFT, padx=(0, 10))
-        self.cmb_engine.bind("<<ComboboxSelected>>", self._on_engine_changed)
+        self.btn_tab_single.pack(side=tk.LEFT, padx=(0, 6))
 
-        self.adm_status_lbl = ttk.Label(engine_bar, text="", font=("Segoe UI", 9))
-        self.adm_status_lbl.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.btn_tab_batch = tk.Button(
+            tab_bar,
+            text="",
+            font=("Segoe UI", 10, "bold"),
+            padx=18,
+            pady=6,
+            cursor="hand2",
+            command=lambda: self._select_tab("batch"),
+        )
+        self.btn_tab_batch.pack(side=tk.LEFT)
 
-        self.btn_browse_adm = ttk.Button(engine_bar, text="", command=self._browse_avidemux)
-        self.btn_browse_adm.pack(side=tk.RIGHT)
+        self.tab_container = ttk.Frame(main_content)
+        self.tab_container.pack(fill=tk.BOTH, expand=True)
 
-        # Notebook Tabs: Single Cut (Preview) & Batch Cut
-        self.notebook = ttk.Notebook(main_content)
-        self.notebook.pack(fill=tk.BOTH, expand=True)
-        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
-
-        self.tab_single = ttk.Frame(self.notebook, padding=6)
-        self.tab_batch = ttk.Frame(self.notebook, padding=4)
-        self.notebook.add(self.tab_single, text="")
-        self.notebook.add(self.tab_batch, text="")
+        self._active_tab = "single"
+        self.tab_single = ttk.Frame(self.tab_container, padding=2)
+        self.tab_batch = ttk.Frame(self.tab_container, padding=2)
 
         self._create_single_tab()
 
@@ -500,6 +539,17 @@ class VideoCutterApp(tk.Tk):
         self.lbl_suffix_example = ttk.Label(f_suffix, text="")
         self.lbl_suffix_example.pack(side=tk.LEFT)
 
+        f_batch_fmt = ttk.Frame(self.group_output)
+        f_batch_fmt.pack(fill=tk.X, pady=(6, 0))
+        self.lbl_batch_fmt = ttk.Label(f_batch_fmt, text="")
+        self.lbl_batch_fmt.pack(side=tk.LEFT)
+        self.cmb_batch_fmt = ttk.Combobox(f_batch_fmt, state="readonly", width=22, values=[])
+        self.cmb_batch_fmt.pack(side=tk.LEFT, padx=6)
+        self._batch_fmt_code = self.settings.get("output_format", "original")
+        if self._batch_fmt_code not in OUTPUT_FORMATS:
+            self._batch_fmt_code = "original"
+        self.cmb_batch_fmt.bind("<<ComboboxSelected>>", self._on_batch_fmt_changed)
+
         self._on_output_mode_changed()
 
         # Process & Progress Group
@@ -556,53 +606,48 @@ class VideoCutterApp(tk.Tk):
         self.txt_log.pack(fill=tk.BOTH, expand=True)
 
     def _create_single_tab(self):
-        # Top File Selection Bar
-        top_bar = ttk.Frame(self.tab_single)
-        top_bar.pack(fill=tk.X, pady=(0, 6))
+        # 2-Column Studio Container: Left Cinema Stage + Right Inspector Sidebar
+        self.single_layout = ttk.Frame(self.tab_single)
+        self.single_layout.pack(fill=tk.BOTH, expand=True)
 
-        self.btn_single_open = ttk.Button(top_bar, text="", command=self._single_select_video)
-        self.btn_single_open.pack(side=tk.LEFT, padx=(0, 8))
+        # LEFT: Cinema Preview Stage
+        self.single_stage = tk.Frame(self.single_layout, bg="#0b1120")
 
-        self.lbl_single_meta = ttk.Label(top_bar, text="", font=("Segoe UI", 9, "bold"))
-        self.lbl_single_meta.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        self.btn_single_open_out = ttk.Button(top_bar, text="", command=self._single_open_output_folder)
-        self.btn_single_open_out.pack(side=tk.RIGHT)
-
-        # Video Preview Canvas
-        self.preview_canvas = tk.Canvas(self.tab_single, bg="#0f172a", height=250, highlightthickness=0)
-        self.preview_canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
-        self.preview_canvas.bind("<Configure>", lambda e: self._render_preview_image())
-
-        # Visual A-B Range Bar
-        self.ab_canvas = tk.Canvas(self.tab_single, bg="#e2e8f0", height=14, highlightthickness=0)
-        self.ab_canvas.pack(fill=tk.X, pady=(0, 2))
-        self.ab_canvas.bind("<Configure>", lambda e: self._draw_ab_bar())
-
-        # Timeline Scrubber
-        self.var_single_pos = tk.DoubleVar(value=0.0)
-        self.single_scale = ttk.Scale(
-            self.tab_single,
-            from_=0.0,
-            to=1.0,
-            orient=tk.HORIZONTAL,
-            variable=self.var_single_pos,
-            command=self._on_single_scale_moved,
+        # Pack bottom stage controls BEFORE preview_canvas so timeline & transport never clip
+        self.lbl_single_shortcuts = ttk.Label(
+            self.single_stage,
+            text="",
+            font=("Segoe UI", 8),
+            foreground="#64748b",
         )
-        self.single_scale.pack(fill=tk.X, pady=(0, 6))
+        self.lbl_single_shortcuts.pack(side=tk.BOTTOM, fill=tk.X, padx=2, pady=(2, 0))
 
-        # Transport & Step Controls Row
-        transport = ttk.Frame(self.tab_single)
-        transport.pack(fill=tk.X, pady=(0, 6))
+        # Dark Transport Bar (pack timecode RIGHT first so it never clips!)
+        transport = tk.Frame(self.single_stage, bg="#1e293b", padx=6, pady=5)
+        transport.pack(side=tk.BOTTOM, fill=tk.X)
 
-        self.btn_jump_a = ttk.Button(transport, text="⏮ A", width=5, command=self._single_jump_a)
-        self.btn_jump_a.pack(side=tk.LEFT, padx=(0, 3))
+        self.lbl_single_time = tk.Label(
+            transport,
+            text="00:00 / 00:00",
+            bg="#1e293b",
+            fg="#f8fafc",
+            font=("Consolas", 9, "bold"),
+        )
+        self.lbl_single_time.pack(side=tk.RIGHT, padx=(6, 0))
+
+        self.btn_jump_a = tk.Button(
+            transport, text="⏮ A", bg="#334155", fg="#f8fafc", activebackground="#475569",
+            activeforeground="#ffffff", font=("Segoe UI", 8, "bold"), relief=tk.FLAT, padx=5, pady=3,
+            cursor="hand2", command=self._single_jump_a,
+        )
+        self.btn_jump_a.pack(side=tk.LEFT, padx=(0, 2))
 
         for delta, label in ((-5.0, "-5s"), (-1.0, "-1s"), (-0.1, "-0.1s")):
-            ttk.Button(
-                transport, text=label, width=6,
-                command=lambda d=delta: self._single_step(d),
-            ).pack(side=tk.LEFT, padx=2)
+            tk.Button(
+                transport, text=label, bg="#334155", fg="#e2e8f0", activebackground="#475569",
+                activeforeground="#ffffff", font=("Segoe UI", 8), relief=tk.FLAT, padx=4, pady=3,
+                cursor="hand2", command=lambda d=delta: self._single_step(d),
+            ).pack(side=tk.LEFT, padx=1)
 
         self.btn_single_play = tk.Button(
             transport,
@@ -611,89 +656,198 @@ class VideoCutterApp(tk.Tk):
             fg="#ffffff",
             activebackground="#0369a1",
             activeforeground="#ffffff",
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 8, "bold"),
             relief=tk.FLAT,
-            padx=12,
+            padx=9,
             pady=3,
             cursor="hand2",
             command=self._single_toggle_play,
         )
-        self.btn_single_play.pack(side=tk.LEFT, padx=6)
+        self.btn_single_play.pack(side=tk.LEFT, padx=4)
 
         for delta, label in ((0.1, "+0.1s"), (1.0, "+1s"), (5.0, "+5s")):
-            ttk.Button(
-                transport, text=label, width=6,
-                command=lambda d=delta: self._single_step(d),
-            ).pack(side=tk.LEFT, padx=2)
+            tk.Button(
+                transport, text=label, bg="#334155", fg="#e2e8f0", activebackground="#475569",
+                activeforeground="#ffffff", font=("Segoe UI", 8), relief=tk.FLAT, padx=4, pady=3,
+                cursor="hand2", command=lambda d=delta: self._single_step(d),
+            ).pack(side=tk.LEFT, padx=1)
 
-        self.btn_jump_b = ttk.Button(transport, text="B ⏭", width=5, command=self._single_jump_b)
-        self.btn_jump_b.pack(side=tk.LEFT, padx=(3, 8))
+        self.btn_jump_b = tk.Button(
+            transport, text="B ⏭", bg="#334155", fg="#f8fafc", activebackground="#475569",
+            activeforeground="#ffffff", font=("Segoe UI", 8, "bold"), relief=tk.FLAT, padx=5, pady=3,
+            cursor="hand2", command=self._single_jump_b,
+        )
+        self.btn_jump_b.pack(side=tk.LEFT, padx=(2, 0))
 
-        self.lbl_single_time = ttk.Label(transport, text="00:00:00.000 / 00:00:00.000", font=("Consolas", 9, "bold"))
-        self.lbl_single_time.pack(side=tk.RIGHT)
+        # Unified Interactive Timeline (replaces both old bar and redundant ttk.Scale)
+        self.ab_canvas = tk.Canvas(
+            self.single_stage,
+            bg="#0f172a",
+            height=38,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+        self.ab_canvas.pack(side=tk.BOTTOM, fill=tk.X)
+        self.ab_canvas.bind("<Configure>", lambda e: self._draw_ab_bar())
+        self.ab_canvas.bind("<Button-1>", self._on_ab_canvas_seek)
+        self.ab_canvas.bind("<B1-Motion>", self._on_ab_canvas_seek)
 
-        # Avidemux-style A / B Marker Controls
-        marker_bar = ttk.Frame(self.tab_single)
-        marker_bar.pack(fill=tk.X, pady=(0, 6))
+        # Large Cinema Preview Canvas
+        self.preview_canvas = tk.Canvas(self.single_stage, bg="#0b1120", height=220, highlightthickness=0)
+        self.preview_canvas.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self.preview_canvas.bind("<Configure>", lambda e: self._render_preview_image())
 
-        self.btn_set_a = ttk.Button(marker_bar, text="", command=self._single_set_a)
-        self.btn_set_a.pack(side=tk.LEFT, padx=(0, 4))
+        # RIGHT: Inspector Sidebar
+        self.single_sidebar = ttk.Frame(self.single_layout, padding=(8, 0, 0, 0))
 
-        self.lbl_marker_a = ttk.Label(marker_bar, text="")
-        self.lbl_marker_a.pack(side=tk.LEFT, padx=(4, 2))
-        self.ent_marker_a = ttk.Entry(marker_bar, width=12)
+        # Card 1: Video File
+        self.card_file = ttk.LabelFrame(self.single_sidebar, text="", padding=5)
+        self.card_file.pack(fill=tk.X, pady=(0, 4))
+
+        self.btn_single_open = ttk.Button(self.card_file, text="", command=self._single_select_video)
+        self.btn_single_open.pack(fill=tk.X, pady=(0, 3))
+
+        self.lbl_single_meta = ttk.Label(self.card_file, text="", font=("Segoe UI", 8, "bold"), wraplength=290)
+        self.lbl_single_meta.pack(anchor="w")
+
+        # Card 2: Trim Boundaries (A - B)
+        self.card_bounds = ttk.LabelFrame(self.single_sidebar, text="", padding=5)
+        self.card_bounds.pack(fill=tk.X, pady=(0, 4))
+
+        row_a = ttk.Frame(self.card_bounds)
+        row_a.pack(fill=tk.X, pady=(0, 4))
+        self.btn_set_a = ttk.Button(row_a, text="", width=14, command=self._single_set_a)
+        self.btn_set_a.pack(side=tk.LEFT, padx=(0, 6))
+        self.ent_marker_a = ttk.Entry(row_a, width=13)
         self.ent_marker_a.insert(0, "00:00:00.000")
-        self.ent_marker_a.pack(side=tk.LEFT, padx=(0, 8))
+        self.ent_marker_a.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.ent_marker_a.bind("<Return>", lambda e: self._single_apply_marker_entries())
         self.ent_marker_a.bind("<FocusOut>", lambda e: self._single_apply_marker_entries())
 
-        self.btn_set_b = ttk.Button(marker_bar, text="", command=self._single_set_b)
-        self.btn_set_b.pack(side=tk.LEFT, padx=(0, 4))
-
-        self.lbl_marker_b = ttk.Label(marker_bar, text="")
-        self.lbl_marker_b.pack(side=tk.LEFT, padx=(4, 2))
-        self.ent_marker_b = ttk.Entry(marker_bar, width=12)
+        row_b = ttk.Frame(self.card_bounds)
+        row_b.pack(fill=tk.X, pady=(0, 4))
+        self.btn_set_b = ttk.Button(row_b, text="", width=14, command=self._single_set_b)
+        self.btn_set_b.pack(side=tk.LEFT, padx=(0, 6))
+        self.ent_marker_b = ttk.Entry(row_b, width=13)
         self.ent_marker_b.insert(0, "00:00:00.000")
-        self.ent_marker_b.pack(side=tk.LEFT, padx=(0, 8))
+        self.ent_marker_b.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.ent_marker_b.bind("<Return>", lambda e: self._single_apply_marker_entries())
         self.ent_marker_b.bind("<FocusOut>", lambda e: self._single_apply_marker_entries())
 
-        self.btn_reset_ab = ttk.Button(marker_bar, text="", command=self._single_reset_ab)
-        self.btn_reset_ab.pack(side=tk.LEFT, padx=(0, 8))
+        row_legend = ttk.Frame(self.card_bounds)
+        row_legend.pack(fill=tk.X, pady=(2, 0))
+        tk.Frame(row_legend, bg="#10b981", width=10, height=10).pack(side=tk.LEFT, padx=(0, 4))
+        self.lbl_legend_keep = ttk.Label(row_legend, text="", font=("Segoe UI", 8))
+        self.lbl_legend_keep.pack(side=tk.LEFT, padx=(0, 8))
+        tk.Frame(row_legend, bg="#ef4444", width=10, height=10).pack(side=tk.LEFT, padx=(0, 4))
+        self.lbl_legend_cut = ttk.Label(row_legend, text="", font=("Segoe UI", 8))
+        self.lbl_legend_cut.pack(side=tk.LEFT)
+        self.btn_reset_ab = ttk.Button(row_legend, text="", width=8, command=self._single_reset_ab)
+        self.btn_reset_ab.pack(side=tk.RIGHT)
 
-        self.lbl_single_sel_dur = ttk.Label(marker_bar, text="", font=("Segoe UI", 9, "bold"), foreground="#0f766e")
-        self.lbl_single_sel_dur.pack(side=tk.RIGHT)
+        # Card 4: Export & Save (Pack BEFORE group_excludes so it stays pinned at bottom)
+        self.card_export = ttk.LabelFrame(self.single_sidebar, text="", padding=5)
+        self.card_export.pack(side=tk.BOTTOM, fill=tk.X)
 
-        # Bottom Save & Cut Action Bar
-        action_bar = ttk.Frame(self.tab_single)
-        action_bar.pack(fill=tk.X, pady=(2, 0))
+        fmt_row = ttk.Frame(self.card_export)
+        fmt_row.pack(fill=tk.X, pady=(0, 4))
+        self.lbl_single_fmt = ttk.Label(fmt_row, text="")
+        self.lbl_single_fmt.pack(side=tk.LEFT, padx=(0, 6))
+        self.cmb_single_fmt = ttk.Combobox(fmt_row, state="readonly", width=18, values=[])
+        self.cmb_single_fmt.pack(side=tk.RIGHT, fill=tk.X, expand=True)
+        self._single_fmt_code = self.settings.get("output_format", "original")
+        if self._single_fmt_code not in OUTPUT_FORMATS:
+            self._single_fmt_code = "original"
+        self.cmb_single_fmt.bind("<<ComboboxSelected>>", self._on_single_fmt_changed)
 
         self.var_single_auto_sub = tk.BooleanVar(value=True)
-        self.chk_single_auto_sub = ttk.Checkbutton(action_bar, text="", variable=self.var_single_auto_sub)
-        self.chk_single_auto_sub.pack(side=tk.LEFT)
-
-        self.lbl_single_status = ttk.Label(action_bar, text="", font=("Segoe UI", 9))
-        self.lbl_single_status.pack(side=tk.LEFT, padx=10, fill=tk.X, expand=True)
+        self.chk_single_auto_sub = ttk.Checkbutton(self.card_export, text="", variable=self.var_single_auto_sub)
+        self.chk_single_auto_sub.pack(anchor="w", pady=(0, 6))
 
         self.btn_single_cut = tk.Button(
-            action_bar,
+            self.card_export,
             text="",
             bg="#10b981",
             fg="#ffffff",
             activebackground="#059669",
             activeforeground="#ffffff",
-            font=("Segoe UI", 10, "bold"),
+            font=("Segoe UI", 9, "bold"),
             relief=tk.RAISED,
-            padx=14,
+            padx=10,
             pady=6,
             cursor="hand2",
             command=self._single_cut_and_save,
         )
-        self.btn_single_cut.pack(side=tk.RIGHT)
+        self.btn_single_cut.pack(fill=tk.X, pady=(0, 3))
+
+        bottom_links = ttk.Frame(self.card_export)
+        bottom_links.pack(fill=tk.X)
+        self.btn_single_open_out = ttk.Button(bottom_links, text="", command=self._single_open_output_folder)
+        self.btn_single_open_out.pack(fill=tk.X)
+
+        self.lbl_single_status = ttk.Label(self.card_export, text="", font=("Segoe UI", 8), wraplength=280)
+        self.lbl_single_status.pack(anchor="w", pady=(4, 0))
+
+        # Card 3: Cut Out Middle Sections
+        self.group_excludes = ttk.LabelFrame(self.single_sidebar, text="", padding=5)
+        self.group_excludes.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
+
+        ex_btn_row = ttk.Frame(self.group_excludes)
+        ex_btn_row.pack(fill=tk.X, pady=(0, 4))
+        self.btn_ex_toggle = tk.Button(
+            ex_btn_row,
+            text="",
+            bg="#fff1f2",
+            fg="#be123c",
+            activebackground="#ffe4e6",
+            activeforeground="#9f1239",
+            font=("Segoe UI", 9, "bold"),
+            relief=tk.GROOVE,
+            padx=8,
+            pady=4,
+            cursor="hand2",
+            command=self._single_toggle_exclude,
+        )
+        self.btn_ex_toggle.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.btn_ex_cancel = ttk.Button(ex_btn_row, text="", width=7, command=self._single_cancel_exclude)
+
+        self.lbl_single_sel_dur = tk.Label(
+            self.group_excludes,
+            text="",
+            bg="#ecfdf5",
+            fg="#065f46",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=4,
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=290,
+            relief=tk.SOLID,
+            bd=1,
+        )
+        self.lbl_single_sel_dur.pack(side=tk.TOP, fill=tk.X, pady=(0, 4))
+
+        ex_actions = ttk.Frame(self.group_excludes)
+        ex_actions.pack(side=tk.BOTTOM, fill=tk.X)
+        self.btn_ex_del = ttk.Button(ex_actions, text="", command=self._single_remove_exclude)
+        self.btn_ex_del.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        self.btn_ex_clear = ttk.Button(ex_actions, text="", command=self._single_clear_excludes)
+        self.btn_ex_clear.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        ex_list_box = ttk.Frame(self.group_excludes)
+        ex_list_box.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True, pady=(0, 4))
+        self.lst_excludes = tk.Listbox(ex_list_box, height=2, font=("Consolas", 8), selectmode=tk.SINGLE)
+        self.lst_excludes.bind("<Double-Button-1>", self._on_exclude_double_click)
+        ex_scroll = ttk.Scrollbar(ex_list_box, orient=tk.VERTICAL, command=self.lst_excludes.yview)
+        self.lst_excludes.configure(yscrollcommand=ex_scroll.set)
+        ex_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.lst_excludes.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     def _apply_responsive_layout(self, orient: str):
         self.left_panel.grid_forget()
         self.right_outer.grid_forget()
+        self.single_stage.grid_forget()
+        self.single_sidebar.grid_forget()
         if orient == tk.VERTICAL:
             self.layout_frame.columnconfigure(0, weight=1)
             self.layout_frame.columnconfigure(1, weight=0)
@@ -701,6 +855,14 @@ class VideoCutterApp(tk.Tk):
             self.layout_frame.rowconfigure(1, weight=1)
             self.left_panel.grid(row=0, column=0, sticky="nsew")
             self.right_outer.grid(row=1, column=0, sticky="nsew")
+
+            self.single_layout.columnconfigure(0, weight=1)
+            self.single_layout.columnconfigure(1, weight=0, minsize=0)
+            self.single_layout.rowconfigure(0, weight=3)
+            self.single_layout.rowconfigure(1, weight=2)
+            self.single_stage.grid(row=0, column=0, sticky="nsew")
+            self.single_sidebar.configure(padding=(0, 6, 0, 0))
+            self.single_sidebar.grid(row=1, column=0, sticky="nsew")
         else:
             self.layout_frame.columnconfigure(0, weight=3)
             self.layout_frame.columnconfigure(1, weight=2)
@@ -708,6 +870,14 @@ class VideoCutterApp(tk.Tk):
             self.layout_frame.rowconfigure(1, weight=0)
             self.left_panel.grid(row=0, column=0, sticky="nsew")
             self.right_outer.grid(row=0, column=1, sticky="nsew")
+
+            self.single_layout.columnconfigure(0, weight=7)
+            self.single_layout.columnconfigure(1, weight=0, minsize=315)
+            self.single_layout.rowconfigure(0, weight=1)
+            self.single_layout.rowconfigure(1, weight=0)
+            self.single_stage.grid(row=0, column=0, sticky="nsew")
+            self.single_sidebar.configure(padding=(8, 0, 0, 0))
+            self.single_sidebar.grid(row=0, column=1, sticky="nsew")
 
     def _on_window_resize(self, event):
         if event.widget is not self:
@@ -778,6 +948,10 @@ class VideoCutterApp(tk.Tk):
         self.btn_browse_out.configure(text=self._tr("btn_browse"))
         self.lbl_suffix.configure(text=self._tr("lbl_suffix"))
         self.lbl_suffix_example.configure(text=self._tr("lbl_suffix_example"))
+        self.lbl_batch_fmt.configure(text=self._tr("lbl_output_format"))
+        fmt_choices = [self._tr("fmt_original"), "MP4 (.mp4)", "MKV (.mkv)", "MOV (.mov)", "AVI (.avi)", "TS (.ts)", "WebM (.webm)"]
+        self.cmb_batch_fmt.configure(values=fmt_choices)
+        self.cmb_batch_fmt.current(OUTPUT_FORMATS.index(self._batch_fmt_code))
 
         self.group_action.configure(text=self._tr("group_action"))
         if not self.processor.is_running:
@@ -790,9 +964,10 @@ class VideoCutterApp(tk.Tk):
         self.lbl_footer_left.configure(text=f"v{APP_VERSION}  •  {self._tr('footer_license')}")
         self.lbl_footer_dev.configure(text=self._tr("footer_dev_label"))
 
-        # Notebook tabs & Single Cut tab labels
-        self.notebook.tab(self.tab_single, text=self._tr("tab_single"))
-        self.notebook.tab(self.tab_batch, text=self._tr("tab_batch"))
+        # Mode Switcher Tab Buttons & Single Cut tab labels
+        self.btn_tab_single.configure(text=self._tr("tab_single"))
+        self.btn_tab_batch.configure(text=self._tr("tab_batch"))
+        self._select_tab(self._active_tab)
         self.btn_single_open.configure(text=self._tr("single_btn_open"))
         self.btn_single_open_out.configure(text=self._tr("btn_open_folder"))
         if not self.single_video_path:
@@ -804,14 +979,36 @@ class VideoCutterApp(tk.Tk):
         self.btn_set_a.configure(text=self._tr("single_btn_set_a"))
         self.btn_set_b.configure(text=self._tr("single_btn_set_b"))
         self.btn_reset_ab.configure(text=self._tr("single_btn_reset_ab"))
-        self.lbl_marker_a.configure(text=self._tr("single_lbl_a"))
-        self.lbl_marker_b.configure(text=self._tr("single_lbl_b"))
+        self.card_file.configure(text=self._tr("single_card_file"))
+        self.card_bounds.configure(text=self._tr("single_card_bounds"))
+        self.card_export.configure(text=self._tr("single_card_export"))
+        self.lbl_legend_keep.configure(text=self._tr("single_legend").split("   ")[0])
+        self.lbl_legend_cut.configure(text=self._tr("single_legend").split("   ")[-1])
         self.chk_single_auto_sub.configure(text=self._tr("single_chk_auto_sub"))
         self.btn_single_cut.configure(text=self._tr("single_btn_cut"))
+        self.lbl_single_fmt.configure(text=self._tr("lbl_output_format"))
+        self.cmb_single_fmt.configure(values=fmt_choices)
+        self.cmb_single_fmt.current(OUTPUT_FORMATS.index(self._single_fmt_code))
+        self.group_excludes.configure(text=self._tr("single_excl_group"))
+        self.lbl_single_shortcuts.configure(text=self._tr("single_shortcuts_hint"))
+        self.btn_ex_cancel.configure(text=self._tr("single_btn_ex_cancel"))
+        self.btn_ex_del.configure(text=self._tr("single_btn_ex_del"))
+        self.btn_ex_clear.configure(text=self._tr("single_btn_ex_clear"))
+        self._refresh_ex_toggle_button()
         self._update_single_selection_labels()
 
         self._check_engine_status()
         self._update_cut_preview()
+
+    def _on_batch_fmt_changed(self, _event=None):
+        idx = self.cmb_batch_fmt.current()
+        self._batch_fmt_code = OUTPUT_FORMATS[idx] if 0 <= idx < len(OUTPUT_FORMATS) else "original"
+        self.settings["output_format"] = self._batch_fmt_code
+        settings_manager.save_settings(self.settings)
+
+    def _on_single_fmt_changed(self, _event=None):
+        idx = self.cmb_single_fmt.current()
+        self._single_fmt_code = OUTPUT_FORMATS[idx] if 0 <= idx < len(OUTPUT_FORMATS) else "original"
 
     def _on_engine_changed(self, _event=None):
         idx = self.cmb_engine.current()
@@ -826,12 +1023,12 @@ class VideoCutterApp(tk.Tk):
             name = self.cutter.get_active_engine_name()
             self.adm_status_lbl.configure(
                 text=self._tr("engine_ready", name=name),
-                foreground="#15803d",
+                fg="#34d399",
             )
         else:
             self.adm_status_lbl.configure(
                 text=self._tr("engine_missing"),
-                foreground="#c0392b",
+                fg="#f87171",
             )
 
     def _browse_avidemux(self):
@@ -1023,6 +1220,7 @@ class VideoCutterApp(tk.Tk):
         self.settings["output_dir"] = custom_out
         self.settings["suffix"] = suffix
         self.settings["recursive"] = self.var_recursive.get()
+        self.settings["output_format"] = self._batch_fmt_code
         settings_manager.save_settings(self.settings)
 
         for v in self.video_list:
@@ -1036,12 +1234,12 @@ class VideoCutterApp(tk.Tk):
 
         self.processing_thread = threading.Thread(
             target=self._process_worker,
-            args=(list(self.video_list), custom_out, use_subfolder, suffix, start_sec, end_sec),
+            args=(list(self.video_list), custom_out, use_subfolder, suffix, start_sec, end_sec, self._batch_fmt_code),
             daemon=True,
         )
         self.processing_thread.start()
 
-    def _process_worker(self, videos, output_dir, use_subfolder, suffix, start_sec, end_sec):
+    def _process_worker(self, videos, output_dir, use_subfolder, suffix, start_sec, end_sec, output_format="original"):
         def on_start(total):
             self.after(0, lambda: self._ui_on_start(total))
 
@@ -1062,6 +1260,7 @@ class VideoCutterApp(tk.Tk):
             suffix=suffix,
             start_seconds=start_sec,
             end_seconds=end_sec,
+            output_format=output_format,
             on_start=on_start,
             on_file_start=on_file_start,
             on_file_done=on_file_done,
@@ -1310,8 +1509,19 @@ class VideoCutterApp(tk.Tk):
         except (tk.TclError, RuntimeError):
             pass
 
-    def _on_tab_changed(self, _event=None):
+    def _select_tab(self, tab_name: str):
         self._single_stop_playback()
+        self._active_tab = tab_name
+        self.tab_single.pack_forget()
+        self.tab_batch.pack_forget()
+        if tab_name == "batch":
+            self.tab_batch.pack(fill=tk.BOTH, expand=True)
+            self.btn_tab_single.configure(bg="#e2e8f0", fg="#1e293b", relief=tk.GROOVE)
+            self.btn_tab_batch.configure(bg="#0284c7", fg="#ffffff", relief=tk.SUNKEN)
+        else:
+            self.tab_single.pack(fill=tk.BOTH, expand=True)
+            self.btn_tab_single.configure(bg="#10b981", fg="#ffffff", relief=tk.SUNKEN)
+            self.btn_tab_batch.configure(bg="#e2e8f0", fg="#1e293b", relief=tk.GROOVE)
 
     def _on_close(self):
         self._is_closing = True
@@ -1355,18 +1565,17 @@ class VideoCutterApp(tk.Tk):
         self.single_pos = 0.0
         self.single_marker_a = 0.0
         self.single_marker_b = self.single_duration
+        self.single_excludes.clear()
+        self.single_ex_pending_start = None
+        self._refresh_ex_toggle_button()
+        self._refresh_exclude_listbox()
 
         w, h = int(meta.get("width") or 0), int(meta.get("height") or 0)
         fname = os.path.basename(abs_path)
         res_str = f"{w}x{h} • " if w and h else ""
         self.lbl_single_meta.configure(
-            text=f"{fname}   ({res_str}{self.single_duration:.2f} s • {self.single_fps:.1f} fps)"
+            text=f"{fname} ({res_str}{self._format_short_ts(self.single_duration)} • {self.single_fps:.0f}fps)"
         )
-
-        self._suppress_scale_cb = True
-        self.single_scale.configure(from_=0.0, to=self.single_duration)
-        self.var_single_pos.set(0.0)
-        self._suppress_scale_cb = False
 
         self._sync_marker_entries()
         self._update_single_selection_labels()
@@ -1381,7 +1590,7 @@ class VideoCutterApp(tk.Tk):
         video_path = self.single_video_path
 
         def _worker():
-            jpeg = extract_frame_bytes(video_path, timestamp, ffmpeg_exe, max_width=800)
+            jpeg = extract_frame_bytes(video_path, timestamp, ffmpeg_exe, max_width=960)
             if jpeg and self.single_video_path == video_path:
                 self._safe_after(lambda: self._update_preview_from_bytes(jpeg, timestamp))
 
@@ -1393,9 +1602,6 @@ class VideoCutterApp(tk.Tk):
             pil_img.load()
             self._last_frame_pil = pil_img
             self.single_pos = max(0.0, min(self.single_duration, timestamp))
-            self._suppress_scale_cb = True
-            self.var_single_pos.set(self.single_pos)
-            self._suppress_scale_cb = False
             self._render_preview_image()
             self._update_single_selection_labels()
         except Exception:
@@ -1427,37 +1633,63 @@ class VideoCutterApp(tk.Tk):
         cw = max(1, self.ab_canvas.winfo_width())
         ch = max(1, self.ab_canvas.winfo_height())
         self.ab_canvas.delete("all")
-        self.ab_canvas.create_rectangle(0, 2, cw, ch - 2, fill="#cbd5e1", outline="")
+        track_top, track_bot = 6, 22
+        self.ab_canvas.create_rectangle(0, track_top, cw, track_bot, fill="#334155", outline="")
         if self.single_duration <= 0:
             return
 
         ax = int((self.single_marker_a / self.single_duration) * cw)
         bx = int((self.single_marker_b / self.single_duration) * cw)
         if bx > ax:
-            self.ab_canvas.create_rectangle(ax, 2, bx, ch - 2, fill="#10b981", outline="")
+            self.ab_canvas.create_rectangle(ax, track_top, bx, track_bot, fill="#10b981", outline="")
 
+        for ex_s, ex_e in self.single_excludes:
+            cs = max(self.single_marker_a, ex_s)
+            ce = min(self.single_marker_b, ex_e)
+            if ce > cs:
+                x1 = int((cs / self.single_duration) * cw)
+                x2 = int((ce / self.single_duration) * cw)
+                self.ab_canvas.create_rectangle(x1, track_top, max(x1 + 2, x2), track_bot, fill="#ef4444", outline="")
+
+        if self.single_ex_pending_start is not None:
+            ps = min(self.single_ex_pending_start, self.single_pos)
+            pe = max(self.single_ex_pending_start, self.single_pos)
+            x1 = int((ps / self.single_duration) * cw)
+            x2 = int((pe / self.single_duration) * cw)
+            self.ab_canvas.create_rectangle(x1, track_top, max(x1 + 3, x2), track_bot, fill="#fb7185", outline="#be123c")
+
+        # Marker ticks A & B
+        self.ab_canvas.create_line(ax, 2, ax, track_bot + 2, fill="#34d399", width=2)
+        self.ab_canvas.create_line(bx, 2, bx, track_bot + 2, fill="#34d399", width=2)
+
+        # Time ticks along bottom of timeline
+        for i in range(5):
+            ratio = i / 4.0
+            tx = int(ratio * (cw - 36)) + 18
+            lbl = self._format_short_ts(ratio * self.single_duration)
+            self.ab_canvas.create_text(tx, 31, text=lbl, fill="#94a3b8", font=("Consolas", 7))
+
+        # Playhead knob + vertical bar
         px = int((self.single_pos / self.single_duration) * cw)
-        self.ab_canvas.create_rectangle(max(0, px - 2), 0, min(cw, px + 2), ch, fill="#f59e0b", outline="")
+        self.ab_canvas.create_rectangle(max(0, px - 2), 2, min(cw, px + 2), track_bot + 3, fill="#f59e0b", outline="")
+        self.ab_canvas.create_oval(max(0, px - 5), 1, min(cw, px + 5), 11, fill="#fbbf24", outline="#ffffff")
 
-    def _on_single_scale_moved(self, val_str: str):
-        if self._suppress_scale_cb or not self.single_video_path:
+    def _on_ab_canvas_seek(self, event):
+        if not self.single_video_path or self.single_duration <= 0:
             return
-        try:
-            pos = float(val_str)
-        except ValueError:
-            return
-        self.single_pos = max(0.0, min(self.single_duration, pos))
+        cw = max(1, self.ab_canvas.winfo_width())
+        ratio = max(0.0, min(1.0, event.x / cw))
+        target = ratio * self.single_duration
+        self.single_pos = target
         self._update_single_selection_labels()
-
         if self.preview_player.is_playing:
             self._single_stop_playback()
-
         if self._seek_after_id is not None:
             try:
                 self.after_cancel(self._seek_after_id)
             except Exception:
                 pass
-        self._seek_after_id = self.after(60, lambda: self._fetch_and_show_frame(self.single_pos))
+        self._seek_after_id = self.after(50, lambda: self._fetch_and_show_frame(self.single_pos))
 
     def _single_step(self, delta: float):
         if not self.single_video_path:
@@ -1465,9 +1697,6 @@ class VideoCutterApp(tk.Tk):
         self._single_stop_playback()
         target = max(0.0, min(self.single_duration, self.single_pos + delta))
         self.single_pos = target
-        self._suppress_scale_cb = True
-        self.var_single_pos.set(target)
-        self._suppress_scale_cb = False
         self._update_single_selection_labels()
         self._fetch_and_show_frame(target)
 
@@ -1509,12 +1738,43 @@ class VideoCutterApp(tk.Tk):
         self.ent_marker_b.delete(0, tk.END)
         self.ent_marker_b.insert(0, format_seconds_to_hhmmss(self.single_marker_b))
 
+    def _format_short_ts(self, sec: float) -> str:
+        s = max(0, int(round(sec)))
+        hrs = s // 3600
+        mins = (s % 3600) // 60
+        rem = s % 60
+        if hrs > 0:
+            return f"{hrs:02d}:{mins:02d}:{rem:02d}"
+        return f"{mins:02d}:{rem:02d}"
+
     def _update_single_selection_labels(self):
         self.lbl_single_time.configure(
-            text=f"{format_seconds_to_hhmmss(self.single_pos)} / {format_seconds_to_hhmmss(self.single_duration)}"
+            text=f"{self._format_short_ts(self.single_pos)} / {self._format_short_ts(self.single_duration)}"
         )
-        sel_dur = max(0.0, self.single_marker_b - self.single_marker_a)
-        self.lbl_single_sel_dur.configure(text=self._tr("single_lbl_selected_dur", dur=sel_dur))
+        if self.single_ex_pending_start is not None:
+            self.lbl_single_sel_dur.configure(
+                text=self._tr("single_ex_pending_hint", start=format_seconds_to_hhmmss(self.single_ex_pending_start)),
+                fg="#be123c",
+                bg="#fff1f2",
+            )
+        else:
+            kept = compute_kept_segments(self.single_marker_a, self.single_marker_b, self.single_excludes)
+            net_dur = sum(e - s for s, e in kept)
+            if kept:
+                ranges_str = ", ".join(
+                    f"{self._format_short_ts(s)}–{self._format_short_ts(e)}" for s, e in kept
+                )
+                self.lbl_single_sel_dur.configure(
+                    text=self._tr("single_kept_summary", parts=len(kept), dur_str=self._format_short_ts(net_dur), ranges=ranges_str),
+                    fg="#065f46",
+                    bg="#ecfdf5",
+                )
+            else:
+                self.lbl_single_sel_dur.configure(
+                    text=self._tr("single_lbl_selected_dur", dur_str="00:00"),
+                    fg="#991b1b",
+                    bg="#fef2f2",
+                )
         self._draw_ab_bar()
 
     def _single_set_a(self):
@@ -1540,9 +1800,6 @@ class VideoCutterApp(tk.Tk):
             return
         self._single_stop_playback()
         self.single_pos = self.single_marker_a
-        self._suppress_scale_cb = True
-        self.var_single_pos.set(self.single_pos)
-        self._suppress_scale_cb = False
         self._update_single_selection_labels()
         self._fetch_and_show_frame(self.single_pos)
 
@@ -1551,9 +1808,6 @@ class VideoCutterApp(tk.Tk):
             return
         self._single_stop_playback()
         self.single_pos = self.single_marker_b
-        self._suppress_scale_cb = True
-        self.var_single_pos.set(self.single_pos)
-        self._suppress_scale_cb = False
         self._update_single_selection_labels()
         self._fetch_and_show_frame(self.single_pos)
 
@@ -1562,8 +1816,117 @@ class VideoCutterApp(tk.Tk):
             return
         self.single_marker_a = 0.0
         self.single_marker_b = self.single_duration
+        self.single_excludes.clear()
+        self.single_ex_pending_start = None
+        self._refresh_ex_toggle_button()
+        self._refresh_exclude_listbox()
         self._sync_marker_entries()
         self._update_single_selection_labels()
+
+    def _refresh_ex_toggle_button(self):
+        if self.single_ex_pending_start is None:
+            self.btn_ex_toggle.configure(
+                text=self._tr("single_btn_ex_mark_start"),
+                bg="#fff1f2",
+                fg="#be123c",
+                activebackground="#ffe4e6",
+                activeforeground="#9f1239",
+            )
+            self.btn_ex_cancel.pack_forget()
+        else:
+            self.btn_ex_toggle.configure(
+                text=self._tr("single_btn_ex_mark_end"),
+                bg="#e11d48",
+                fg="#ffffff",
+                activebackground="#be123c",
+                activeforeground="#ffffff",
+            )
+            self.btn_ex_cancel.pack(side=tk.LEFT, padx=(4, 0), after=self.btn_ex_toggle)
+
+    def _single_toggle_exclude(self):
+        if not self.single_video_path:
+            messagebox.showwarning(self._tr("msg_warn_title"), self._tr("single_msg_no_video"))
+            return
+        if self.single_ex_pending_start is None:
+            self.single_ex_pending_start = self.single_pos
+            self._refresh_ex_toggle_button()
+            self._update_single_selection_labels()
+            return
+
+        s = min(self.single_ex_pending_start, self.single_pos)
+        e = max(self.single_ex_pending_start, self.single_pos)
+        if e - s < 0.05:
+            messagebox.showerror(self._tr("msg_error_title"), self._tr("single_msg_ex_invalid"))
+            return
+        self.single_excludes.append((s, e))
+        self.single_excludes.sort(key=lambda r: (r[0], r[1]))
+        self.single_ex_pending_start = None
+        self._refresh_ex_toggle_button()
+        self._refresh_exclude_listbox()
+        self._update_single_selection_labels()
+
+    def _single_cancel_exclude(self):
+        self.single_ex_pending_start = None
+        self._refresh_ex_toggle_button()
+        self._update_single_selection_labels()
+
+    def _refresh_exclude_listbox(self):
+        self.lst_excludes.delete(0, tk.END)
+        for idx, (s, e) in enumerate(self.single_excludes, start=1):
+            self.lst_excludes.insert(
+                tk.END,
+                f"#{idx}  {format_seconds_to_hhmmss(s)}  —  {format_seconds_to_hhmmss(e)}   ({e - s:.2f} s)",
+            )
+
+    def _on_exclude_double_click(self, _event=None):
+        sel = self.lst_excludes.curselection()
+        if not sel or not self.single_video_path:
+            return
+        idx = sel[0]
+        if 0 <= idx < len(self.single_excludes):
+            target = self.single_excludes[idx][0]
+            self._single_stop_playback()
+            self.single_pos = target
+            self._update_single_selection_labels()
+            self._fetch_and_show_frame(target)
+
+    def _single_remove_exclude(self):
+        sel = self.lst_excludes.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        if 0 <= idx < len(self.single_excludes):
+            self.single_excludes.pop(idx)
+            self._refresh_exclude_listbox()
+            self._update_single_selection_labels()
+
+    def _single_clear_excludes(self):
+        self.single_excludes.clear()
+        self.single_ex_pending_start = None
+        self._refresh_ex_toggle_button()
+        self._refresh_exclude_listbox()
+        self._update_single_selection_labels()
+
+    def _bind_single_shortcuts(self):
+        def _is_single_tab_ready() -> bool:
+            if not self.single_video_path or self._active_tab != "single":
+                return False
+            focused = self.focus_get()
+            if isinstance(focused, (tk.Entry, ttk.Entry, tk.Text)):
+                return False
+            return True
+
+        self.bind("<space>", lambda e: self._single_toggle_play() if _is_single_tab_ready() else None)
+        self.bind("<Left>", lambda e: self._single_step(-1.0) if _is_single_tab_ready() else None)
+        self.bind("<Right>", lambda e: self._single_step(1.0) if _is_single_tab_ready() else None)
+        self.bind("<Shift-Left>", lambda e: self._single_step(-5.0) if _is_single_tab_ready() else None)
+        self.bind("<Shift-Right>", lambda e: self._single_step(5.0) if _is_single_tab_ready() else None)
+        self.bind("a", lambda e: self._single_set_a() if _is_single_tab_ready() else None)
+        self.bind("A", lambda e: self._single_set_a() if _is_single_tab_ready() else None)
+        self.bind("b", lambda e: self._single_set_b() if _is_single_tab_ready() else None)
+        self.bind("B", lambda e: self._single_set_b() if _is_single_tab_ready() else None)
+        self.bind("x", lambda e: self._single_toggle_exclude() if _is_single_tab_ready() else None)
+        self.bind("X", lambda e: self._single_toggle_exclude() if _is_single_tab_ready() else None)
 
     def _single_apply_marker_entries(self):
         if not self.single_video_path:
@@ -1593,9 +1956,15 @@ class VideoCutterApp(tk.Tk):
             messagebox.showerror(self._tr("msg_error_title"), self._tr("msg_invalid_range"))
             return
 
+        kept_segments = compute_kept_segments(start_sec, end_sec, self.single_excludes)
+        if not kept_segments:
+            messagebox.showerror(self._tr("msg_error_title"), self._tr("single_msg_no_kept"))
+            return
+
         src = self.single_video_path
         src_dir, fname = os.path.split(src)
-        stem, ext = os.path.splitext(fname)
+        stem, src_ext = os.path.splitext(fname)
+        ext = self._single_fmt_code if self._single_fmt_code != "original" else src_ext
         suffix = self.ent_suffix.get().strip() or "_kesilmis"
 
         if self.var_single_auto_sub.get():
@@ -1621,12 +1990,19 @@ class VideoCutterApp(tk.Tk):
         self.lbl_single_status.configure(text=self._tr("single_cutting"), foreground="#0369a1")
 
         def _worker():
-            ok, msg, elapsed = self.cutter.cut_video(
-                input_file=src,
-                output_file=out_path,
-                start_seconds=start_sec,
-                end_seconds=end_sec,
-            )
+            if len(kept_segments) == 1:
+                ok, msg, elapsed = self.cutter.cut_video(
+                    input_file=src,
+                    output_file=out_path,
+                    start_seconds=kept_segments[0][0],
+                    end_seconds=kept_segments[0][1],
+                )
+            else:
+                ok, msg, elapsed = self.cutter.cut_video_segments(
+                    input_file=src,
+                    output_file=out_path,
+                    kept_segments=kept_segments,
+                )
             self._safe_after(lambda: self._on_single_cut_done(ok, msg, elapsed, out_path))
 
         threading.Thread(target=_worker, daemon=True).start()

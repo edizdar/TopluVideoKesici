@@ -2,9 +2,9 @@
   <img src="assets/logo.svg" alt="Toplu Video Kesici Logo" width="120" height="120" />
 </p>
 
-# Toplu Video Kesici / Batch Video Cutter (`v1.0.0`)
+# Toplu Video Kesici / Batch Video Cutter (`v1.1.0`)
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-10b981.svg)](https://github.com/edizdar/TopluVideoKesici/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.1.0-10b981.svg)](https://github.com/edizdar/TopluVideoKesici/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Geliştirici / Developer:** [Erol Dizdar](https://www.eroldizdar.tr)
@@ -26,8 +26,8 @@
 ### Temel Özellikler
 - **Tek Dosya Taşınabilir `.exe` (`TopluVideoKesici.exe`):** Hem **Avidemux 2.8** hem **FFmpeg** motorları `.exe` içine gömülüdür; Python, FFmpeg veya Avidemux kurulu olmayan başka Windows bilgisayarlarda doğrudan çalışır.
 - **Sekmeli Arayüz (Tekli Kesim + Toplu Kesim):**
-  - **Tekli Kesim (Ön İzleme):** Canlı video ön izleme, Oynat/Duraklat, zaman çizelgesi kaydırıcısı, hassas adım butonları (`-5s`, `-1s`, `-0.1s`, `+0.1s`, `+1s`, `+5s`), Avidemux tarzı `[A` / `B]` işaretçileri ve görsel A–B seçim çubuğu ile tek tıkla kayıpsız kesim.
-  - **Toplu Kesim:** Klasör veya çoklu dosya seçimi, alt klasör tarama, ilk X saniye / aralık / ilk X saniyeyi atlama modları ve dosya adı çakışma koruması.
+  - **Tekli Kesim (Ön İzleme):** Canlı video ön izleme, Oynat/Duraklat, zaman çizelgesi kaydırıcısı, hassas adım butonları (`-5s`, `-1s`, `-0.1s`, `+0.1s`, `+1s`, `+5s`), Avidemux tarzı `[A` / `B]` işaretçileri, görsel A–B seçim çubuğu ve **aradan birden fazla bölümü çıkarıp kalanları tek dosya olarak kayıpsız birleştirme**.
+  - **Toplu Kesim:** Klasör veya çoklu dosya seçimi, alt klasör tarama, ilk X saniye / aralık / ilk X saniyeyi atlama modları, **çıktı formatı seçimi** (`Orijinal`, `MP4`, `MKV`, `MOV`, `AVI`, `TS`, `WebM`) ve dosya adı çakışma koruması.
 - **Kayıpsız Kesim (Zero Re-encoding):** Orijinal video ve ses kalitesini %100 koruyarak çok hızlı kesim yapar.
 - **Çift Dil Desteği (`TR` / `EN`):** Arayüz üzerinden anlık Türkçe ve İngilizce dil geçişi.
 - **Otomatik Güncelleme Kontrolü:** Başlangıçta ve manuel buton ile GitHub Releases üzerinden yeni sürüm kontrolü.
@@ -62,8 +62,8 @@ python build_exe.py
 ### Key Features
 - **Standalone Portable `.exe` (`TopluVideoKesici.exe`):** Both **Avidemux 2.8** and **FFmpeg** are bundled inside the single-file executable — runs on any Windows PC with zero external dependencies.
 - **Dual-Tab Interface (Single Cut + Batch Cut):**
-  - **Single Cut (Preview):** Live video preview, Play/Pause, timeline scrubber, precision step controls (`-5s`, `-1s`, `-0.1s`, `+0.1s`, `+1s`, `+5s`), Avidemux-style `[A` / `B]` markers, visual A–B range bar, and one-click lossless trim.
-  - **Batch Cut:** Folder or multi-file selection, recursive subfolder scan, first X seconds / time range / skip first X seconds modes, and output collision protection.
+  - **Single Cut (Preview):** Live video preview, Play/Pause, timeline scrubber, precision step controls (`-5s`, `-1s`, `-0.1s`, `+0.1s`, `+1s`, `+5s`), Avidemux-style `[A` / `B]` markers, visual A–B range bar, and **multi-section middle cut-out (remove multiple unwanted segments and save the rest as a single lossless file)**.
+  - **Batch Cut:** Folder or multi-file selection, recursive subfolder scan, first X seconds / time range / skip first X seconds modes, **output format selector** (`Original`, `MP4`, `MKV`, `MOV`, `AVI`, `TS`, `WebM`), and output collision protection.
 - **Lossless Stream Copy:** Preserves 100% original video and audio quality at maximum speed.
 - **Bilingual UI (`TR` / `EN`):** Instant language switching between Turkish and English.
 - **Update Checker:** Non-blocking startup check and manual check via GitHub Releases.

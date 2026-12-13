@@ -8,7 +8,7 @@ import json
 import tempfile
 import subprocess
 import time
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from app_paths import get_resource_path, get_app_dir
 
@@ -91,7 +91,7 @@ def build_tinypy_script(
     quoted_output = _tinypy_quote(clean_output)
 
     if not container:
-        container = get_container_type(input_path)
+        container = get_container_type(output_path)
 
     quoted_container = _tinypy_quote(container)
     container_stmt = (
@@ -144,6 +144,74 @@ def build_tinypy_script(
     return "\n".join(script_lines)
 
 
+def build_tinypy_segments_script(
+    input_path: str,
+    output_path: str,
+    segments_us: List[Tuple[int, int]],
+    container: Optional[str] = None,
+) -> str:
+    """
+    Build an Avidemux TinyPy script that keeps multiple (start_us, end_us) segments
+    and writes them into a single lossless output file.
+    """
+    clean_input = os.path.abspath(input_path).replace("\\", "/")
+    clean_output = os.path.abspath(output_path).replace("\\", "/")
+    quoted_input = _tinypy_quote(clean_input)
+    quoted_output = _tinypy_quote(clean_output)
+
+    if not container:
+        container = get_container_type(output_path)
+
+    quoted_container = _tinypy_quote(container)
+    container_stmt = (
+        f'adm.setContainer({quoted_container}, "muxerType=0", "optimize=1")'
+        if container == "MP4"
+        else f"adm.setContainer({quoted_container})"
+    )
+
+    script_lines = [
+        "#PY  <- Needed to identify #",
+        "adm = Avidemux()",
+        f"if not adm.loadVideo({quoted_input}):",
+        '    raise("Video yuklenemedi")',
+        "",
+        "total_dur = adm.markerB",
+        "adm.clearSegments()",
+        "kept_total = 0",
+    ]
+
+    for s_us, e_us in segments_us:
+        script_lines.extend([
+            f"s_val = max(0, int({int(s_us)}))",
+            f"e_val = min(total_dur, int({int(e_us)}))",
+            "if e_val > s_val:",
+            "    adm.addSegment(0, s_val, e_val - s_val)",
+            "    kept_total += (e_val - s_val)",
+        ])
+
+    script_lines.extend([
+        "if kept_total <= 0:",
+        '    raise("Kaydedilecek gecerli bolum kalmadi!")',
+        "adm.markerA = 0",
+        "adm.markerB = kept_total",
+        'adm.videoCodec("Copy")',
+        "",
+        "tracks = adm.audioTotalTracksCount()",
+        "if tracks > 0:",
+        "    adm.audioClearTracks()",
+        "    for i in range(tracks):",
+        "        adm.audioAddTrack(i)",
+        '        adm.audioCodec(i, "copy")',
+        "",
+        container_stmt,
+        f"if not adm.save({quoted_output}):",
+        '    raise("Video kaydedilemedi")',
+        'print("[ADM_SUCCESS]")',
+    ])
+
+    return "\n".join(script_lines)
+
+
 class AvidemuxCutter:
     def __init__(self, avidemux_path: Optional[str] = None):
         self.avidemux_path = find_avidemux_cli(avidemux_path)
@@ -151,18 +219,13 @@ class AvidemuxCutter:
     def is_available(self) -> bool:
         return self.avidemux_path is not None and os.path.isfile(self.avidemux_path)
 
-    def cut_video(
+    def _run_tinypy_script(
         self,
         input_file: str,
         output_file: str,
-        start_seconds: float = 0.0,
-        end_seconds: Optional[float] = None,
-        timeout: int = 120,
+        script_content: str,
+        timeout: int,
     ) -> Tuple[bool, str, float]:
-        """
-        Belirtilen videoyu kayıpsız olarak keser.
-        Dönüş: (başarılı_mı, mesaj, geçen_süre)
-        """
         if not self.is_available():
             return False, f"Avidemux bulunamadı! Lütfen yolu kontrol edin: {self.avidemux_path}", 0.0
 
@@ -170,9 +233,6 @@ class AvidemuxCutter:
             return False, f"Kaynak dosya mevcut değil: {input_file}", 0.0
 
         t_start = time.time()
-        start_us = int(round(max(0.0, start_seconds) * 1_000_000))
-        end_us = int(round(end_seconds * 1_000_000)) if end_seconds is not None and end_seconds > 0 else None
-
         output_dir = os.path.dirname(os.path.abspath(output_file))
         os.makedirs(output_dir, exist_ok=True)
 
@@ -180,13 +240,6 @@ class AvidemuxCutter:
         os.close(fd)
 
         try:
-            script_content = build_tinypy_script(
-                input_path=input_file,
-                output_path=output_file,
-                start_us=start_us,
-                end_us=end_us,
-            )
-
             with open(temp_script_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(script_content)
 
@@ -235,3 +288,54 @@ class AvidemuxCutter:
                     os.remove(temp_script_path)
                 except OSError:
                     pass
+
+    def cut_video(
+        self,
+        input_file: str,
+        output_file: str,
+        start_seconds: float = 0.0,
+        end_seconds: Optional[float] = None,
+        timeout: int = 120,
+    ) -> Tuple[bool, str, float]:
+        """
+        Belirtilen videoyu kayıpsız olarak keser.
+        Dönüş: (başarılı_mı, mesaj, geçen_süre)
+        """
+        start_us = int(round(max(0.0, start_seconds) * 1_000_000))
+        end_us = int(round(end_seconds * 1_000_000)) if end_seconds is not None and end_seconds > 0 else None
+        script_content = build_tinypy_script(
+            input_path=input_file,
+            output_path=output_file,
+            start_us=start_us,
+            end_us=end_us,
+        )
+        return self._run_tinypy_script(input_file, output_file, script_content, timeout)
+
+    def cut_video_segments(
+        self,
+        input_file: str,
+        output_file: str,
+        kept_segments: List[Tuple[float, float]],
+        timeout: int = 180,
+    ) -> Tuple[bool, str, float]:
+        """Cut multiple kept (start_sec, end_sec) segments and save as one lossless file."""
+        if not kept_segments:
+            return False, "Kaydedilecek bölüm kalmadı!", 0.0
+        if len(kept_segments) == 1:
+            return self.cut_video(
+                input_file=input_file,
+                output_file=output_file,
+                start_seconds=kept_segments[0][0],
+                end_seconds=kept_segments[0][1],
+                timeout=timeout,
+            )
+        segments_us = [
+            (int(round(max(0.0, s) * 1_000_000)), int(round(max(0.0, e) * 1_000_000)))
+            for s, e in kept_segments
+        ]
+        script_content = build_tinypy_segments_script(
+            input_path=input_file,
+            output_path=output_file,
+            segments_us=segments_us,
+        )
+        return self._run_tinypy_script(input_file, output_file, script_content, timeout)
