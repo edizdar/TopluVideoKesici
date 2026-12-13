@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+*.log
+.pytest_cache/
+config.json

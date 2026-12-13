@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a252f"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bgGrad)" stroke="#334155" stroke-width="4"/>
+  <!-- Filmstrip frame -->
+  <rect x="38" y="56" width="144" height="144" rx="18" fill="#1e293b" stroke="#38bdf8" stroke-width="5"/>
+  <!-- Sprocket holes left -->
+  <rect x="48" y="72" width="12" height="16" rx="3" fill="#38bdf8"/>
+  <rect x="48" y="102" width="12" height="16" rx="3" fill="#38bdf8"/>
+  <rect x="48" y="132" width="12" height="16" rx="3" fill="#38bdf8"/>
+  <rect x="48" y="162" width="12" height="16" rx="3" fill="#38bdf8"/>
+  <!-- Play triangle -->
+  <polygon points="88,92 88,164 148,128" fill="url(#accentGrad)"/>
+  <!-- Cut line -->
+  <line x1="164" y1="36" x2="164" y2="220" stroke="#f59e0b" stroke-width="6" stroke-dasharray="10 8" stroke-linecap="round"/>
+  <!-- Precision blade / scissors badge -->
+  <circle cx="196" cy="184" r="36" fill="#10b981" stroke="#0f172a" stroke-width="5"/>
+  <path d="M180 174 L212 194 M180 194 L212 174" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="178" cy="172" r="5" fill="none" stroke="#ffffff" stroke-width="3.5"/>
+  <circle cx="178" cy="196" r="5" fill="none" stroke="#ffffff" stroke-width="3.5"/>
+</svg>
